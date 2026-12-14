@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>FPHS Chess</title>
 <meta name="claude:search" content="FPHS Chess is a free chess training app that fits on one screen with bottom tabs, including bots of different strengths that play a chosen opening, endgame drills, selectable piece sets and softer text, a coach that explains each move and its impact, a grandmaster game archive, local accounts, a music radio, two-player games with chess clocks, time and piece odds and custom start positions, saved reviews, a missed-puzzle retry mode, a daily puzzle and a shareable progress card, premoves, a custom position editor and clickable engine lines. It has a dashboard, a playable chessboard with legal-move checking, PGN import with back and forward move navigation, drag-and-drop pieces, a live Stockfish engine panel, themes and light or dark mode. It also has engine-verified tactics puzzles with an adaptive rating and a timed Puzzle Rush, 60 openings with deep lines, move-by-move ideas, a practice mode and free play with live engine lines, and progress charts with achievements. Similar to Chess.com or Lichess study tools.">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <script>
 /*
  * Copyright (c) 2020, Jeff Hlywa (jhlywa@gmail.com)
@@ -1997,6 +1997,8 @@ kbd{font:600 11.5px ui-monospace,Menlo,monospace;background:var(--panel2);border
 #khud small{font:11px var(--sans);opacity:.7}
 @media (max-width:380px){.g5{grid-template-columns:repeat(3,1fr)}.mast h1{font-size:28px}}
 
+html{-webkit-text-size-adjust:100%;touch-action:manipulation}button,a,select,label,.chip,.oi,.mv,[onclick]{touch-action:manipulation}@media(pointer:coarse){input,select,textarea{font-size:16px!important}}
+
 </style>
 </head>
 <body>
@@ -2093,7 +2095,7 @@ else if(l.indexOf('bestmove')===0){busy=false;if(want&&want!==running)run()}};
 w.postMessage('uci')}
 function ask(){want=g.fen();if(!ready||!eon||MODE||want===running)return;if(g.game_over()){running=want;lines={};renderEng();es('Game over');return}if(busy)SF.postMessage('stop');else run()}
 function run(){running=want;busy=true;lines={};renderEng();es('Thinking…');SF.postMessage('position fen '+running);SF.postMessage('go depth 15')}
-function info(l){if(want!==running||!eon)return;var d=/ depth (\d+)/.exec(l),mp=/ multipv (\d+)/.exec(l),sc=/ score (cp|mate) (-?\d+)/.exec(l);if(!d||!sc)return;var sg=running.split(' ')[1]==='w'?1:-1,v=+sc[2]*sg;
+function info(l){if(!running||want!==running||!eon)return;var d=/ depth (\d+)/.exec(l),mp=/ multipv (\d+)/.exec(l),sc=/ score (cp|mate) (-?\d+)/.exec(l);if(!d||!sc)return;var sg=running.split(' ')[1]==='w'?1:-1,v=+sc[2]*sg;
 lines[mp?+mp[1]:1]={d:+d[1],cp:sc[1]==='cp'?v:null,mate:sc[1]==='mate'?v:null,pv:l.split(' pv ')[1].trim().split(' ')};renderEng();es('Depth '+d[1])}
 function sc(x){return x.mate!=null?(x.mate>0?'+M':'-M')+Math.abs(x.mate):(x.cp>=0?'+':'')+(x.cp/100).toFixed(2)}
 function san(fen,pv){var c=new Chess(fen),f=fen.split(' '),n=+f[5],w=f[1]==='w',o=[];for(var i=0;i<Math.min(pv.length,7);i++){var u=pv[i],m=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});if(!m)break;if(w)o.push(n+'.');else if(!i)o.push(n+'...');o.push(m.san);if(!w)n++;w=!w}return o.join(' ')}
@@ -2660,6 +2662,216 @@ if(typeof usrLbl==='function'){usrLbl=function(){var e=$('usr');if(e)e.textConte
 document.addEventListener('visibilitychange',function(){KM.on=false;hud()});
 applyPrefs();route();
 try{if(typeof usrLbl==='function')usrLbl()}catch(x){}
+})();
+
+(function(){['gesturestart','gesturechange','gestureend'].forEach(function(n){document.addEventListener(n,function(e){e.preventDefault()})})})();
+</script>
+<script>
+/* ===== FPHS Chess: deeper move coaching, opening names in review ===== */
+(function(){
+var NMS={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
+var VAL={p:1,n:3,b:3,r:5,q:9,k:0};
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function opp(c){return c==='w'?'b':'w'}
+function mk(f,u){var c=new Chess(f);var m=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});return m?{c:c,m:m}:null}
+function line(f,uc,n){var c=new Chess(f),p=f.split(' '),num=+p[5],w=p[1]==='w',o=[];
+  for(var i=0;i<Math.min(uc.length,n||8);i++){var u=uc[i],m=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});if(!m)break;
+    if(w)o.push(num+'.');else if(!i)o.push(num+'...');o.push(m.san);if(!w)num++;w=!w}
+  return o.join(' ')}
+function withTurn(fen,t){var p=fen.split(' ');p[1]=t;p[3]='-';return p.join(' ')}
+/* squares of `by` pieces that could capture on sq (pseudo-legal, king safety ignored) */
+function attackers(fen,sq,by){
+  try{var c=new Chess(fen),pc=c.get(sq);if(!pc)return[];
+    if(pc.color===by){c.remove(sq);c.put({type:'p',color:opp(by)},sq)}
+    var f2=withTurn(c.fen(),by),d=new Chess(f2),r=[];
+    d.moves({verbose:true}).forEach(function(m){if(m.to===sq)r.push(m.from)});
+    if(!r.length){/* legal-move filter may hide pinned/check cases; fine */}
+    return r}catch(e){return[]}}
+function defenders(fen,sq){var c=new Chess(fen),p=c.get(sq);if(!p)return[];return attackers(fen,sq,p.color)}
+function phase(fen,ply){var b=fen.split(' ')[0],n=0;b.replace(/[qrbnQRBN]/g,function(){n++;return ''});
+  if(ply<=20&&n>=10)return 'opening';if(n<=6)return 'endgame';return 'middlegame'}
+function sgn(x,mv){return (mv==='w'?1:-1)*x}
+function pawns(cp){if(Math.abs(cp)>=900)return cp>0?'winning':'mated';return (cp>=0?'+':'\u2212').replace('-','\u2212')+(Math.abs(cp)/100).toFixed(1)}
+function evs(e){return fe(e)}
+function loose(fen,color){/* pieces of `color` (not pawns/king) attacked by the enemy and undefended or attacked by lower-valued piece */
+  var c=new Chess(fen),r=[];
+  c.board().forEach(function(row){row.forEach(function(p){if(!p||p.color!==color||p.type==='k'||p.type==='p')return;});});
+  for(var f='a'.charCodeAt(0);f<='h'.charCodeAt(0);f++)for(var rk=1;rk<=8;rk++){var sq=String.fromCharCode(f)+rk,p=c.get(sq);
+    if(!p||p.color!==color||p.type==='k'||p.type==='p')continue;
+    var at=attackers(fen,sq,opp(color));if(!at.length)continue;
+    var df=defenders(fen,sq).length,low=at.some(function(a){return VAL[c.get(a).type]<VAL[p.type]});
+    if(!df||low)r.push({sq:sq,t:p.type,undefended:!df})}
+  return r}
+
+/* ---------- analysis of one graded move ---------- */
+function analyse(i){
+  var x=RV.G[i],E=XA(i),f=RV.F[i],f1=RV.F[i+1],mv=x.mv,sg=mv==='w'?1:-1,e0=E[i],e1=E[i+1];
+  var b=sg*e0.cp,a=sg*e1.cp;if(e1.mate!=null&&(e1.mate>0)===(mv==='w'))a=Math.max(a,1500);
+  var r=mk(f,x.uci),m=r.m,A={m:m,f:f,f1:f1,b:b,a:a,mv:mv,facts:[],tags:[],ply:i+1};
+  A.best=x.best&&x.best!==x.uci?mk(f,x.best):null;
+  A.ph=phase(f,i);
+  var pv1=e1.pv||[],reply=pv1[0]?mk(f1,pv1[0]):null;A.reply=reply;
+  /* material along the engine continuation */
+  if(pv1.length){var c=new Chess(f1),m0=mat(new Chess(f)),mats=[],caps=[];
+    for(var j=0;j<Math.min(pv1.length,6);j++){var q=c.move({from:pv1[j].slice(0,2),to:pv1[j].slice(2,4),promotion:pv1[j][4]});if(!q)break;mats.push(mat(c));caps.push(!!q.captured)}
+    var n=mats.length-1;while(n>0&&caps[n])n--;
+    if(mats.length)A.net=(mats[Math.max(0,n)]-(mat(new Chess(f))+0))*sg}
+  A.net=A.net||0;
+  /* what the opponent's best reply does */
+  if(reply){var q=reply.m,c1=reply.c;
+    A.rep={san:q.san,from:q.from,to:q.to,cap:q.captured,piece:q.piece,chk:/[+#]/.test(q.san)};
+    if(e1.mate!=null&&(e1.mate<0)===(mv==='w'))A.matedIn=Math.abs(e1.mate);
+    if(q.captured){
+      if(q.to===m.to&&m.captured&&VAL[m.captured]>=VAL[m.piece]){A.tags.push('trade')}
+      else if(q.to===m.to){A.tags.push('hang');
+        var dfn=defenders(f1,m.to);A.rep.dfn=dfn.length}
+      else{
+        var wasDef=defenders(f,q.to),nowDef=defenders(f1,q.to);
+        var wasAtt=attackers(f,q.to,opp(mv)).length>0;
+        if(wasDef.indexOf(m.from)>-1&&nowDef.indexOf(m.from)<0&&m.from!==q.to){A.tags.push('abandon');A.rep.abandoned=true}
+        else if(wasAtt&&!nowDef.length){A.tags.push('ignored')}
+        else if(!nowDef.length){A.tags.push('loose')}
+        else A.tags.push('trade')}}
+    if(q.piece!=='k'&&!q.captured){/* fork/check idea */
+      var f2=withTurn(c1.fen(),opp(mv)),d=new Chess(f2),tg=[];
+      d.moves({verbose:true,square:q.to}).forEach(function(z){if(z.captured&&(VAL[z.captured]>=3||VAL[z.captured]>=VAL[q.piece]))tg.push(z.captured+z.to)});
+      if(q.san.indexOf('+')>-1&&tg.length>=1||tg.length>=2)A.tags.push('fork');}
+    if(q.san.indexOf('+')>-1)A.rep.check=true}
+  /* what the best move would have done */
+  if(A.best){var bm=A.best.m;A.bm={san:bm.san,cap:bm.captured,chk:/[+#]/.test(bm.san),mate:/#/.test(bm.san),piece:bm.piece,to:bm.to};
+    if(e0.mate!=null&&((e0.mate>0)===(mv==='w')))A.missMate=Math.abs(e0.mate)}
+  /* sacrifice */
+  A.sacMat=(function(){if(!reply)return 0;var q=reply.m;return (q.captured&&q.to===m.to)?VAL[m.piece]-(VAL[m.captured]||0):0})();
+  A.loose0=loose(f,mv).map(function(z){return z.sq});
+  return A}
+
+function pieceAt(f,sq){var p=new Chess(f).get(sq);return p?NMS[p.type]:'piece'}
+function lineHtml(f,uc,n,lbl){var s=line(f,uc,n||8);return s?'<div class="ln2"><span class="lb">'+lbl+'</span> <span class="mono">'+esc(s)+'</span></div>':''}
+
+function explainBad(i,A){
+  var x=RV.G[i],m=A.m,q=A.rep,P=[],L='',e1=XA(i)[i+1];
+  var pn=NMS[m.piece],lost=Math.max(0,-A.net);
+  /* 1. what happened */
+  if(A.matedIn){
+    P.push('<b>What went wrong:</b> '+(A.matedIn===1?'this allows <b>'+q.san+'</b>, checkmate on the next move.':'this allows a forced checkmate in '+A.matedIn+'. Your opponent starts with <b>'+q.san+'</b> and you cannot stop the attack.'));
+    L='Before you move, list <b>every check</b> your opponent has in the new position, even ones that look harmless. If one of them leads toward your king and you have no safe answer, find another move.'}
+  else if(q&&A.tags.indexOf('trade')>-1&&q.to===m.to){
+    P.push('<b>What went wrong:</b> your capture on <b>'+m.to+'</b> looks natural, but after <b>'+q.san+'</b> the trade only helps your opponent. You give up your '+pn+' and they recapture with a better-placed piece (the engine now rates the position '+pawns(A.a)+' for you).');
+    L='A capture is not automatically good. Before you trade, ask <b>"what do I get, and does the recapture help my opponent develop or attack?"</b> Sometimes it is better to keep the tension or finish developing first.'}
+  else if(q&&A.tags.indexOf('hang')>-1){
+    var d=q.dfn;
+    P.push('<b>What went wrong:</b> your '+pn+' on <b>'+m.to+'</b> '+(m.captured?'looks like a fine capture, but it ':'')+'can simply be taken by <b>'+q.san+'</b>'+(d?', and although you can recapture, you end up down material (a '+pn+' is worth '+VAL[m.piece]+', what you win back is less).':(m.captured?'. Yes, it wins a '+NMS[m.captured]+', but nothing protects the '+pn+' afterwards, so you give up '+VAL[m.piece]+' points for '+VAL[m.captured]+'.':'. Nothing protects it, so you lose it for free.')));
+    L='Before you let go of a piece, ask: <b>"is the square I am moving to attacked, and is my piece protected there?"</b> A piece that is attacked and unprotected is the most common way games are lost.'}
+  else if(q&&A.tags.indexOf('abandon')>-1){
+    P.push('<b>What went wrong:</b> your '+pieceAt(A.f1,q.to)+' on <b>'+q.to+'</b> was protected by the '+pn+' on <b>'+m.from+'</b>. Moving it away removed that protection, so <b>'+q.san+'</b> wins the piece.');
+    L='Every piece has a job. Before moving one, ask <b>"what is this piece currently protecting?"</b> If it guards something, either move something else or move the loose piece first.'}
+  else if(q&&A.tags.indexOf('ignored')>-1){
+    P.push('<b>What went wrong:</b> your opponent was already threatening your '+pieceAt(A.f1,q.to)+' on <b>'+q.to+'</b>. Your move did nothing about it, and <b>'+q.san+'</b> takes it for free.');
+    L='After every opponent move, first ask <b>"what is it attacking now?"</b> Answer that before you start your own plan.'}
+  else if(q&&A.tags.indexOf('loose')>-1){
+    P.push('<b>What went wrong:</b> after your move, your '+pieceAt(A.f1,q.to)+' on <b>'+q.to+'</b> is left without protection and <b>'+q.san+'</b> picks it up.');
+    L='Keep your pieces protected by other pieces. A piece with no defender is a target for forks, pins and double attacks.'}
+  else if(q&&A.tags.indexOf('fork')>-1){
+    P.push('<b>What went wrong:</b> <b>'+q.san+'</b> attacks two things at once ('+(q.check?'a check plus another piece':'two valuable pieces')+'), so you cannot save everything. This is a <b>fork</b>.');
+    L='Before moving, look at the squares your opponent\'s knights, queen and pawns can jump to next. If one square hits two of your pieces, fix that first.'}
+  else if(q&&q.cap){
+    P.push('<b>What went wrong:</b> the opponent\'s best reply is <b>'+q.san+'</b>, winning a '+NMS[q.cap]+'. '+(lost>=2?'Over the next few moves you end up about '+lost+' points of material down.':'The exchange favours them.'));
+    L='Count attackers and defenders on every square where trades happen. If they have more attackers than you have defenders, the trade loses material.'}
+  else if(q&&q.check){
+    P.push('<b>What went wrong:</b> your opponent gets a strong check with <b>'+q.san+'</b> and takes over the initiative.');
+    L='Checks are forcing: the opponent decides your next move. Always scan their checks before you commit.'}
+  else if(A.missMate){
+    P.push('<b>What went wrong:</b> you had a forced <b>mate in '+A.missMate+'</b> and played something else.');
+    L='When the enemy king looks exposed, check every check and every forcing move to the end before settling for a "good" move.'}
+  else if(A.bm&&A.bm.cap){
+    P.push('<b>What went wrong:</b> you missed the chance to win a '+NMS[A.bm.cap]+' with <b>'+A.bm.san+'</b>. Instead the position stays about the same or worse for you.');
+    L='Before a quiet move, always check your own <b>captures and checks</b> first. A free piece or pawn is often sitting there.'}
+  else{
+    P.push('<b>What went wrong:</b> nothing is lost immediately, but your position got '+(x.k==='in'?'a little':x.k==='mi'?'noticeably':'much')+' worse: for you the evaluation goes from <b>'+pawns(A.b)+'</b> to <b>'+pawns(A.a)+'</b>.');
+    L=x.k==='in'&&A.ph==='middlegame'?'Small inaccuracies add up. When two moves look fine, compare what each one does for your <b>worst-placed piece</b> and your king safety.':A.ph==='opening'?'In the opening, develop pieces, fight for the center and castle. Moves that do none of these usually cost you time.':A.ph==='endgame'?'In the endgame the king is a fighting piece, pawns need to be pushed and rooks belong behind passed pawns. Count the pawn race before you commit.':'In quiet positions improve your worst-placed piece instead of making a move just to make a move.'}
+  /* 2. the punishment line */
+  var pun=A.reply?lineHtml(A.f1,e1.pv,6,'Best reply for them'):'';
+  /* 3. what you should have played */
+  var better='';
+  if(A.best){var bm=A.bm,why=[];
+    if(bm.mate)why.push('it is checkmate');else if(A.missMate)why.push('it starts a forced mate in '+A.missMate);
+    else if(bm.cap)why.push('it wins a '+NMS[bm.cap]);
+    else if(bm.chk)why.push('it gives check and keeps the initiative');
+    var bi=idea(A.f,bm.san);
+    better='<b>Better was '+bm.san+'.</b> '+(why.length?'Here '+why.join(' and ')+'. ':'')+bi;
+    if(A.b>=150&&A.a<A.b-150)better+=' You were doing well ('+pawns(A.b)+'), and this throws a lot of it away.';
+    else if(A.b<=-150&&A.a<A.b-150)better+=' You were already under pressure, so accuracy mattered even more.';
+    else if(Math.abs(A.b)<100&&A.a<=-150)better+=' The position was roughly equal before this move.';}
+  var sw=Math.round(wp(A.b)-wp(A.a));
+  P.push('<b>Swing:</b> your winning chances drop by about <b>'+sw+' percentage points</b> ('+pawns(A.b)+' → '+pawns(A.a)+').');
+  return {body:P,pun:pun,better:better,lesson:L,bestLine:(A.best?lineHtml(A.f,XA(i)[i].pv,6,'Engine\'s choice'):'')}}
+
+function explainGood(i,A){
+  var x=RV.G[i],m=A.m,e0=XA(i)[i],e1=XA(i)[i+1],P=[],mid=[],L='',pn=NMS[m.piece];
+  var vf=A.f,cont=[x.uci].concat(e1.pv||[]);
+  if(x.k==='br'){
+    var gave=A.sacMat>=2?'You put your '+pn+' where it can be captured':'You give up material on <b>'+m.to+'</b>';
+    P.push('<b>Why it is brilliant:</b> '+gave+', yet the engine confirms it is not a mistake. '+(e1.chk?'It ends the game.':e1.mate!=null&&(e1.mate>0)===(A.mv==='w')?'It leads to a <b>forced mate in '+Math.abs(e1.mate)+'</b>.':A.net>=2?'The material comes back, with about '+A.net+' points to spare, a few moves later.':'After the opponent takes, you get an attack or activity worth more than the material.'));
+    if(A.rep&&A.rep.cap&&A.rep.to===m.to)P.push('<b>The test:</b> if the opponent plays <b>'+A.rep.san+'</b>, you do not lose; the continuation below shows why.');
+    else P.push('<b>The idea:</b> '+idea(A.f,m.san));
+    P.push('<b>Evaluation:</b> '+evs(e0)+' before, '+evs(e1)+' after. A normal-looking move would have lost the advantage or the chance to attack.');
+    L='When a piece can be captured for free, do not dismiss the idea at once. Calculate the <b>forcing</b> replies (checks, captures, threats) all the way. If every defence fails, the sacrifice works.';
+    return {body:P,pun:'',better:'',lesson:L,bestLine:lineHtml(vf,cont,9,'Engine line (your move first)')}}
+  if(x.k==='gr'){
+    var gap=x.gap,sec=e0.sec,sgg=A.mv==='w'?1:-1,secE=sec!=null?sgg*sec:null;
+    var kind=A.b<=-100?'the only move that keeps you in the game':A.b>=100?'the only move that keeps your winning advantage':'the only move that holds the balance';
+    P.push('<b>Why it is great:</b> this is '+kind+'. The next best move is worth about '+(gap/100).toFixed(1)+' pawns less'+(secE!=null?' (it would leave you at '+pawns(secE)+')':'')+'.');
+    P.push('<b>The idea:</b> '+idea(A.f,m.san));
+    if(A.rep&&A.rep.chk)P.push('Note the reply <b>'+A.rep.san+'</b> is check, so this was a sharp position where one slip decides the game.');
+    L=A.b<=-100?'When you are worse, look for the <b>only move</b>: the one that defends everything at once. Often it is a counter-check or a counter-attack.':'Spotting that a position has just one good move is a skill: when the next best options all lose something, slow down and calculate.';
+    return {body:P,pun:'',better:'',lesson:L,bestLine:lineHtml(vf,e0.pv&&e0.pv.length?e0.pv:cont,8,'Engine line')}}
+  /* best / excellent / good */
+  P.push('<b>The idea:</b> '+idea(A.f,m.san));
+  if(x.k==='be')P.push('This is the engine\'s top choice.');
+  else if(x.k==='ex'||x.k==='go'){var bs=x.best?sanOf(A.f,x.best):'';P.push('The engine slightly prefers <b>'+bs+'</b>'+(x.best?': '+idea(A.f,bs):'')+' but your move keeps the position healthy.')}
+  return {body:P,pun:'',better:'',lesson:'',bestLine:lineHtml(vf,(e0.pv&&e0.pv.length?e0.pv:cont),6,'Engine line')}}
+
+/* ---------- opening info ---------- */
+function opAt(n){
+  var L=all.slice(0,n).map(function(s){return s.replace(/[+#]/g,'')}),best='',bl=0;
+  BKS.forEach(function(e){var mm=e[1].split(' ');if(mm.length>bl&&mm.length<=L.length&&mm.join(' ')===L.slice(0,mm.length).join(' ')){bl=mm.length;best=e[0]}});
+  if(!best)return null;var mt=/^([A-E]\d\d)\s+(.*)$/.exec(best);return {eco:mt?mt[1]:'',name:mt?mt[2]:best,plies:bl}}
+function bookPlies(){var n=0;for(var i=0;i<all.length;i++){if(isBook(i))n=i+1;else break}return n}
+function opHtml(n,full){
+  var o=opAt(n);if(!o)return n?'<div class="opn"><span class="lb">Opening</span> Not in the opening book (an unusual or off-beat start)</div>':'';
+  var bp=bookPlies(),leave='';
+  if(!full&&n!==bp+1)leave='';else if(n>=bp&&bp<all.length){var mvn=Math.floor(bp/2)+1;leave=' <span class="mute">· Theory ends after '+lab(bp-1)+'; first move out of book: <b>'+lab(bp)+'</b></span>'}
+  else if(bp>=all.length)leave=' <span class="mute">· the whole game stays in book</span>';
+  return '<div class="opn"><span class="lb">Opening</span> <b>'+esc(o.name)+'</b>'+(o.eco?' <span class="eco">'+o.eco+'</span>':'')+leave+'</div>'}
+
+/* ---------- rendering ---------- */
+function section(t,h){return h?'<div class="cs"><div class="ct">'+t+'</div>'+h+'</div>':''}
+window.coach=function(i){var A=analyse(i),x=RV.G[i];
+  var R=(x.k==='in'||x.k==='mi'||x.k==='bl')?explainBad(i,A):explainGood(i,A);
+  var intro={bk:'Book move: a standard theory move.',in:'A small slip.',mi:'A real mistake.',bl:'A serious blunder.',br:'Brilliant!',gr:'Great move!',be:'Best move.',ex:'Excellent.',go:'Good move.'}[x.k];
+  var h='<div class="idea">'+intro+' '+(x.k==='bk'?idea(A.f,A.m.san):'')+'</div>';
+  if(x.k==='bk'){h+=''}
+  else{
+    h+=R.body.map(function(p){return '<p class="cp">'+p+'</p>'}).join('');
+    h+=R.pun?'<div class="cl">'+R.pun+'</div>':'';
+    h+=R.better?'<p class="cp">'+R.better+'</p>':'';
+    h+=R.bestLine?'<div class="cl">'+R.bestLine+'</div>':'';
+    h+=R.lesson?'<div class="lesson"><b>Takeaway:</b> '+R.lesson+'</div>':'';
+  }
+  return h};
+window.rvShow=function(){if(MODE!=='review'||!RV||!RV.G)return;var n=ply,E=RV.E,btn='<div class="row"><button onclick="go(\'analyzer\')">Summary</button></div>';
+  if(!n){mp('<div class="card">'+opHtml(all.length)+'<b>Start position</b><div class="mute">Eval '+fe(E[0])+'. Use ▶ or the arrow keys to step through the graded moves.</div>'+btn+'</div>');return}
+  var i=n-1,x=RV.G[i];E=XA(i);
+  mp('<div class="card"><b class="g-'+x.k+'" style="font-size:17px">'+lab(i)+' '+(GS[x.k]||'')+' · '+GN[x.k]+'</b><div class="mute">Eval '+fe(E[i])+' → '+fe(E[n])+(x.loss>=10&&'brgrbe'.indexOf(x.k)<0?' · −'+x.loss+' cp':'')+'</div>'+opHtml(n)+coach(i)+btn+'</div>')};
+var _sum=window.rvSum;
+window.rvSum=function(){_sum();var el=document.getElementById('rvsum');if(!el)return;
+  var h=opHtml(all.length,true).replace('class="opn"','class="opn big"');
+  el.innerHTML=el.innerHTML.replace(/<div class="mute" style="font-size:12px">Opening:[^<]*<\/div>/,h)};
+var st=document.createElement('style');
+st.textContent='.card .cp b,.card .cl b,.card .opn b,.card .lesson b,.card .ln2 b,.opn b{display:inline}.opn{margin:6px 0;font-size:14px;line-height:1.4}.opn.big{padding:8px 10px;border-radius:10px;background:var(--bg,#f3efe4);margin:8px 0}.opn .lb,.ln2 .lb{font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--brass,#9a7b2f);margin-right:4px}.eco{font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;border:1px solid var(--line,#ccc);vertical-align:1px}'
++'.cp{margin:7px 0;font-size:14px;line-height:1.5}.cl{margin:6px 0;padding:6px 10px;border-left:3px solid var(--brass,#9a7b2f);font-size:13px;line-height:1.5}.ln2{margin:2px 0}.mono{font-variant-numeric:tabular-nums;word-break:break-word}'
++'.lesson{margin:8px 0;padding:9px 11px;border-radius:10px;background:var(--bg,#f3efe4);font-size:13.5px;line-height:1.5}';
+document.head.appendChild(st);
 })();
 
 </script>
